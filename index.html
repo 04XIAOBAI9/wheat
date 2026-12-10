@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#123f44"><meta name="description" content="在小麦小穗切片上交互浏览 GO、KEGG、宿主单基因与 PH-1 真菌 RNA。">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>小麦与真菌空间图谱</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="presentation-clean">
+<header class="topbar">
+  <div class="brand"><svg width="32" height="38" viewBox="0 0 32 38" aria-hidden="true"><path d="M16 35V4M16 14C4 14 5 5 5 5s10 1 11 9M16 22C3 22 4 14 4 14s11 0 12 8M16 30C3 30 4 23 4 23s11 0 12 7M16 10C28 10 27 2 27 2S17 3 16 10M16 19C29 19 28 11 28 11s-11 0-12 8M16 27C29 27 28 20 28 20s-11 0-12 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><div><b>穗境</b><span>WHEAT SPATIAL ATLAS</span></div></div>
+  <div class="header-context">小麦小穗 <span>/</span> 宿主 · 真菌 · 空间响应</div>
+  <div class="header-actions"><span class="dataset-tag">Stereo-seq · 2 张切片</span><button id="methodsBtn" class="text-button">数据与方法</button></div>
+</header>
+<div class="workspace">
+  <aside class="sidebar">
+    <div class="sidebar-title"><span class="eyebrow">EXPRESSION LIBRARY</span><h1>在切片上看表达</h1><p>选一个功能或基因，探索它的位置。</p></div>
+    <div class="tabs" role="tablist" aria-label="宿主数据类别"><button class="active" data-tab="module" role="tab">常用</button><button data-tab="GO" role="tab">GO</button><button data-tab="KEGG" role="tab">KEGG</button><button data-tab="gene" role="tab">基因</button></div>
+    <label class="search-box"><svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></svg><input id="hostSearch" type="search" placeholder="搜索功能名称、GO 或基因 ID" aria-label="搜索宿主功能或基因"></label>
+    <div class="library-info"><span id="libraryCount">正在载入真实数据…</span><button class="text-button" id="clusterBtn" title="查看已有宿主探索性表达群">查看宿主分群</button></div>
+    <div id="featureList" class="feature-list" role="list"></div>
+    <div class="sidebar-footer"><span class="mini-leaf">◈</span><div><strong>从组织位置出发</strong><p>滚轮缩放 · 拖动平移 · 点击查数值</p></div></div>
+  </aside>
+  <main class="main">
+    <section class="view-heading"><div><div class="eyebrow" id="featureKind">宿主功能表达</div><h2 id="featureTitle">正在准备空间图谱</h2><div class="feature-subtitle" id="featureSubtitle">读取实测表达矩阵与芯片坐标</div></div><div class="view-actions"><button id="resetBtn" title="重置缩放">适合切片</button><button id="exportBtn" class="primary-button">导出图片</button><button id="exportDataBtn" title="导出当前宿主与真菌数值">数据</button></div></section>
+    <section class="toolbar" aria-label="显示设置">
+      <label>空间尺度<select id="resolution"><option value="bin50">Bin50 · 25 µm</option><option value="cell">原始 CellBin</option></select></label>
+      <label>颜色表示<select id="metric"><option value="rate">每千宿主 MID 中的表达量</option><option value="detected">检出基因数</option><option value="mid">MID 计数</option></select></label>
+      <label>切片<select id="sampleView"><option value="both">并排比较</option><option value="LC_1">LC_1</option><option value="LC_3">LC_3</option></select></label>
+      <label>色标上限<select id="scaleMode"><option value="q99">两片阳性值 P99</option><option value="max">两片真实最大值</option><option value="q95">两片阳性值 P95</option></select></label>
+      <label class="toggle-inline"><input type="checkbox" id="linkViews">联动缩放</label>
+    </section>
+    <section class="fungus-bar" aria-label="真菌叠加设置">
+      <div class="fungus-label"><span class="fungus-mark"></span><strong>PH-1 真菌</strong></div>
+      <label class="toggle-inline"><input id="fungalTotal" type="checkbox">全部基因 RNA</label>
+      <label class="toggle-inline"><input id="fungalFoci" type="checkbox" checked>空间聚集区</label>
+      <input id="fungalClusters" type="checkbox" hidden disabled><button id="fungalClustersInfo" class="text-button" title="表达分群主要受计数深度影响，尚未通过验证">表达群：待验证</button>
+      <label class="toggle-inline"><input id="outsideTissue" type="checkbox">组织表达区外</label>
+      <label class="fungal-control">基因样式<select id="fungalStyle"><option value="ring">空心圈 · 保留宿主底色</option><option value="solid">实心点</option></select></label>
+      <label class="fungal-control">信号不透明度<input id="fungalOpacity" type="range" min="0" max="100" step="5" value="45" aria-label="真菌信号不透明度"><output id="fungalOpacityValue" for="fungalOpacity">45%</output></label>
+      <label class="toggle-inline"><input id="fungalHidden" type="checkbox">暂隐真菌</label>
+      <button id="fungalGeneBtn" class="fungal-add">选择真菌基因</button>
+      <div id="fungalChips" class="fungal-chips"></div>
+      <div id="fungalPicker" class="fungal-picker" hidden><label class="search-box"><input id="fungalSearch" type="search" placeholder="搜索 TRI5、EF1α 或 FGSG ID" aria-label="搜索真菌基因"></label><div class="fungal-presets"><button data-fungal-preset="ef">EF1α</button><button data-fungal-preset="tri">TRI 核心簇</button><button data-fungal-preset="all">全部基因</button></div><div class="picker-count-note">右侧：LC_1 / LC_3 全芯片 MID，非菌体数</div><div id="fungalGeneList"></div><div class="picker-footer">最多同时叠加 3 个基因；分色圆环表示同格共检出。<br>圆环中心保留宿主颜色；圈的大小不表示菌体大小。<br><button id="exportFungusBtn" class="text-button">导出全芯片真菌数值</button></div></div>
+    </section>
+    <div id="fungalAnnotationNote" class="fungal-annotation-note" hidden></div>
+    <div id="status" class="status" role="status" aria-live="polite">正在载入数据…</div>
+    <section class="maps" id="maps">
+      <article class="map-card" data-sample="LC_1"><div class="map-header"><div><span class="sample-badge">LC_1</span><span class="chip-name">Y40346A8</span></div><span class="map-meta" id="meta-LC_1"></span></div><div class="canvas-wrap"><canvas id="canvas-LC_1" aria-label="LC_1 空间表达图"></canvas><div class="zoom-controls"><button data-zoom="LC_1:1.35" aria-label="放大 LC_1">＋</button><button data-zoom="LC_1:0.74" aria-label="缩小 LC_1">−</button></div><div class="hover-tip" id="tip-LC_1" hidden></div></div><div class="map-footer" id="footer-LC_1"></div></article>
+      <article class="map-card" data-sample="LC_3"><div class="map-header"><div><span class="sample-badge sample-badge-3">LC_3</span><span class="chip-name">Y40392EA</span></div><span class="map-meta" id="meta-LC_3"></span></div><div class="canvas-wrap"><canvas id="canvas-LC_3" aria-label="LC_3 空间表达图"></canvas><div class="zoom-controls"><button data-zoom="LC_3:1.35" aria-label="放大 LC_3">＋</button><button data-zoom="LC_3:0.74" aria-label="缩小 LC_3">−</button></div><div class="hover-tip" id="tip-LC_3" hidden></div></div><div class="map-footer" id="footer-LC_3"></div></article>
+    </section>
+    <section class="legend-bar"><div id="hostLegend" class="host-legend"></div><div id="fungalLegend" class="fungal-legend"></div><button id="detailsToggle" class="text-button">基因集与选点详情</button></section>
+    <section class="detail-panel" id="detailPanel" hidden><div><h3>当前基因集</h3><div id="featureDetails"></div><button id="exportGenesBtn">导出成员基因</button></div><div><h3>选中位置</h3><div id="pointDetails">点击切片中的一个点，查看坐标、宿主表达和附近真菌计数。</div></div></section>
+    <div class="interpretation" id="interpretation">颜色显示 RNA 表达；空间邻近不等于同一细胞，真菌 RNA 不等于菌体数量或 DON 浓度。</div>
+  </main>
+</div>
+<dialog id="methodsDialog"><button class="dialog-close" aria-label="关闭数据与方法">×</button><div class="eyebrow">DATA & METHODS</div><h2>让每一个点都可以追溯</h2><div id="methodsBody"></div><button class="primary-button dialog-done">返回切片</button></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body></html>
