@@ -38,7 +38,7 @@
       <input id="fungalClusters" type="checkbox" hidden disabled><button id="fungalClustersInfo" class="text-button" title="表达分群主要受计数深度影响，尚未通过验证">表达群：待验证</button>
       <label class="toggle-inline"><input id="outsideTissue" type="checkbox">组织表达区外</label>
       <label class="fungal-control support-control" title="按每个 25 µm 格内所有真菌非 rRNA 分子的总数过滤真菌 RNA 点。0 表示显示全部。">
-        真菌信号阈值<input id="fungalMinMid" type="range" min="0" max="20" step="1" value="0" aria-label="每格最低真菌非 rRNA MID">
+        真菌信号阈值<input id="fungalMinMid" type="range" min="0" max="50" step="1" value="0" aria-label="每格最低真菌非 rRNA MID">
         <output id="fungalMinMidValue" for="fungalMinMid">0（全部）</output>
       </label>
       <label class="fungal-control">基因样式<select id="fungalStyle"><option value="ring">空心圈 · 保留宿主底色</option><option value="solid">实心点</option></select></label>
@@ -47,6 +47,7 @@
       <button id="fungalGeneBtn" class="fungal-add">选择真菌基因</button>
       <div id="fungalChips" class="fungal-chips"></div>
       <div id="supportSummary" class="support-summary"></div>
+      <a class="text-button" href="qc/index.html" target="_blank" rel="noopener">查看背景评估与阈值对照</a>
       <div id="fungalPicker" class="fungal-picker" hidden><label class="search-box"><input id="fungalSearch" type="search" placeholder="搜索 TRI5、EF1α 或 FGSG ID" aria-label="搜索真菌基因"></label><div class="fungal-presets"><button data-fungal-preset="ef">EF1α</button><button data-fungal-preset="tri">TRI 核心簇</button><button data-fungal-preset="all">全部基因</button></div><div class="picker-count-note">右侧：LC_1 / LC_3 全芯片 MID，非菌体数</div><div id="fungalGeneList"></div><div class="picker-footer">最多同时叠加 3 个基因；分色圆环表示同格共检出。<br>圆环中心保留宿主颜色；圈的大小不表示菌体大小。<br><button id="exportFungusBtn" class="text-button">导出全芯片真菌数值</button></div></div>
     </section>
     <div id="fungalAnnotationNote" class="fungal-annotation-note" hidden></div>
