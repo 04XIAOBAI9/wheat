@@ -5,7 +5,7 @@ const samples = ['LC_1','LC_3'];
 const fungusColors = ['#d86e27','#a349a0','#446bcc'];
 const groupColors = ['#e07836','#8d59b1','#bd4a67','#5a8eb3','#57916b','#aa883c','#96756f','#5e5bb5'];
 const hostGroupColors = ['#16667f','#de893d','#429b78','#9765a4','#ba4863','#4c7fc1'];
-const state = {tab:'module',feature:null,resolution:'bin50',metric:'rate',sampleView:'both',scaleMode:'q99',hostCluster:false,fungalGenes:['FGSG_08811'],fungalTotal:false,fungalFoci:true,fungalClusters:false,outsideTissue:false,fungalStyle:'ring',fungalOpacity:45,fungalHidden:false,linkViews:false,selected:null};
+const state = {tab:'module',feature:null,resolution:'bin50',metric:'rate',sampleView:'both',scaleMode:'q99',hostCluster:false,fungalGenes:['FGSG_08811'],fungalTotal:false,fungalFoci:true,fungalClusters:false,outsideTissue:false,fungalStyle:'ring',fungalOpacity:45,fungalMinMid:0,fungalHidden:false,linkViews:false,selected:null};
 const data = {manifest:null,genes:null,catalog:[],catalogMap:new Map(),fungalCatalog:null,points:{},scores:{},fungi:{},values:{},spatialIndex:{},fungalIndex:{}};
 const fileCache = new Map(); const shardCache = new Map(); const shardPending = new Map(); const computedCache = new Map();
 let runId=0, hostCap=1, loading=true, legendMetrics={}, toastTimer, activeFungalFilter='all';
@@ -32,14 +32,50 @@ function geneName(i){return data.genes.names?.[i] || '';}
 function featureLabel(f){return f.displayName||f.name||f.id;}
 function getFeature(id){return data.catalogMap.get(id)||null;}
 function currentGeneIndices(){return state.feature?.genes||[];}
+function addNonRrnaCounts(fungus, rrnaIds) {
+  const counts = Int32Array.from(fungus.points.total);
+  for (const id of rrnaIds) {
+    const gene = fungus.genes[id];
+    if (!gene) continue;
+    gene.i.forEach((i, n) => { counts[i] -= gene.v[n]; });
+  }
+  if (counts.some(n => n < 0)) throw new Error('真菌非 rRNA 计数校验失败');
+  fungus.points.nonRrna = counts;
+}
+function passSupport(points, i) {
+  return i !== undefined && points.nonRrna[i] >= state.fungalMinMid;
+}
+function inRegion(points, i) {
+  return state.outsideTissue || Boolean(points.inTissue[i]);
+}
+function thresholdText() {
+  return state.fungalMinMid ? `非 rRNA ≥ ${state.fungalMinMid} MID/格` : '0（全部）';
+}
+function updateSupportSummary() {
+  const selected = samples.filter(s => state.sampleView === 'both' || state.sampleView === s);
+  const parts = selected.map(s => {
+    const p = data.fungi[s].points;
+    let eligible = 0, retained = 0;
+    for (let i = 0; i < p.total.length; i++) {
+      if (!inRegion(p, i)) continue;
+      eligible++;
+      if (passSupport(p, i)) retained++;
+    }
+    return `${s} ${fmt(retained)} / ${fmt(eligible)} 格`;
+  });
+  $('supportSummary').textContent = `当前范围内达到阈值的真菌阳性 Bin50 · ${parts.join('　')}。按每格真菌非 rRNA 总 MID 筛选；F 轮廓为原始参照。`;
+  $('fungalMinMidValue').textContent = thresholdText();
+  $('fungalMinMid').setAttribute('aria-valuetext', thresholdText());
+}
 function inputState(){
   for(const id of ['resolution','metric','sampleView','scaleMode','fungalStyle']) state[id]=$(id).value;
   for(const id of ['fungalTotal','fungalFoci','fungalClusters','outsideTissue','fungalHidden','linkViews']) state[id]=$(id).checked;
+  state.fungalMinMid=Number($('fungalMinMid').value);
   state.fungalOpacity=Number($('fungalOpacity').value);
   $('fungalOpacityValue').textContent=state.fungalOpacity+'%';
 }
 function saveState(){
-  let p=new URLSearchParams({feature:state.hostCluster?'host_clusters':state.feature?.id||'',resolution:state.resolution,metric:state.metric,sample:state.sampleView,scale:state.scaleMode,fg:state.fungalGenes.join(','),total:+state.fungalTotal,foci:+state.fungalFoci,clusters:+state.fungalClusters,outside:+state.outsideTissue,fgstyle:state.fungalStyle,fgopacity:state.fungalOpacity,fghide:+state.fungalHidden});
+  let p=new URLSearchParams({feature:state.hostCluster?'host_clusters':state.feature?.id||'',resolution:state.resolution,metric:state.metric,sample:state.sampleView,scale:state.scaleMode,fg:state.fungalGenes.join(','),total:+state.fungalTotal,foci:+state.fungalFoci,clusters:+state.fungalClusters,outside:+state.outsideTissue,fgstyle:state.fungalStyle,fgopacity:state.fungalOpacity,minmid:state.fungalMinMid,fghide:+state.fungalHidden});
   history.replaceState(null,'','#'+p.toString());
 }
 function restoreState(){
@@ -48,6 +84,11 @@ function restoreState(){
     const v=p.get(param);if(v && [...$(key).options].some(o=>o.value===v)){$(key).value=v;state[key]=v;}
   }
   for(const [key,param] of [['fungalTotal','total'],['fungalFoci','foci'],['fungalClusters','clusters'],['outsideTissue','outside'],['fungalHidden','fghide']]) if(p.has(param)){$(key).checked=p.get(param)==='1';state[key]=$(key).checked;}
+  if (p.has('minmid')) {
+    const minMid = Number(p.get('minmid'));
+    if (Number.isInteger(minMid)) state.fungalMinMid = Math.max(0, Math.min(Number($('fungalMinMid').max), minMid));
+  }
+  $('fungalMinMid').value = state.fungalMinMid;
   if(p.has('fgopacity')&&Number.isFinite(Number(p.get('fgopacity'))))state.fungalOpacity=Math.max(0,Math.min(100,Number(p.get('fgopacity'))));
   $('fungalOpacity').value=state.fungalOpacity;$('fungalOpacityValue').textContent=state.fungalOpacity+'%';
   if(p.has('fg')) state.fungalGenes=p.get('fg').split(',').filter(id=>data.fungalCatalog.genes.some(g=>g.id===id)).slice(0,3);
@@ -201,10 +242,10 @@ class MapView{
     if(p.background){ctx.fillStyle='#eef1f2';const r=Math.max(.45,Math.min(1.6,scale*13));for(let i=0;i<p.background.x.length;i++){let [x,y]=xy(p.background.x[i],p.background.y[i]);ctx.fillRect(x-r/2,y-r/2,r,r);}}
     const bin=state.resolution==='bin50',r=Math.max(.65,Math.min(5,scale*(bin?20:17))),offset=bin?25:0;
     for(let pass=0;pass<2;pass++)for(let i=0;i<p.x.length;i++){let v=hostValue(this.s,i);if((v>0)!==(pass===1))continue;dot(p.x[i]+offset,p.y[i]+offset,r,hostColor(v));}
-    const fg=data.fungi[this.s];if(fg&&!state.fungalHidden){const fp=fg.points,allowed=i=>state.outsideTissue||Boolean(fp.inTissue[i]),alpha=state.fungalOpacity/100;
+    const fg=data.fungi[this.s];if(fg&&!state.fungalHidden){const fp=fg.points,allowed=i=>inRegion(fp,i)&&passSupport(fp,i),alpha=state.fungalOpacity/100;
       if(state.fungalTotal){let cap=legendMetrics.fungalCap||10;for(let i=0;i<fp.x.length;i++){if(!allowed(i))continue;ctx.globalAlpha=alpha*(.18+.65*Math.min(1,Math.log1p(fp.total[i])/Math.log1p(cap)));dot(fp.x[i]+25,fp.y[i]+25,Math.max(.55,Math.min(5,scale*20)),'#a44a81');}ctx.globalAlpha=1;}
       if(state.fungalFoci){
-        const set=new Map();for(let i=0;i<fp.x.length;i++)if(fp.focusGroup[i]>0&&allowed(i))set.set(fp.x[i]+','+fp.y[i],i);
+        const set=new Map();for(let i=0;i<fp.x.length;i++)if(fp.focusGroup[i]>0&&inRegion(fp,i))set.set(fp.x[i]+','+fp.y[i],i);
         ctx.lineWidth=Math.min(2.5,Math.max(1,scale*9));
         for(const [key,i] of set){let x=fp.x[i],y=fp.y[i],g=fp.focusGroup[i];ctx.strokeStyle=groupColors[(g-1)%groupColors.length];
           const edges=[[-50,0,x,y,x,y+50],[50,0,x+50,y,x+50,y+50],[0,-50,x,y,x+50,y],[0,50,x,y+50,x+50,y+50]];
@@ -236,7 +277,7 @@ class MapView{
     if(loading||!this.transform)return null;const p=data.points[this.s+'_'+state.resolution];if(!p)return null;let [x,y]=this.toData(e.offsetX,e.offsetY),r=8/this.transform.scale,best=null,bestD=r*r;
     const si=data.spatialIndex[this.s+'_'+state.resolution],gx=Math.floor(x/50),gy=Math.floor(y/50),range=Math.ceil(r/50)+1,offset=state.resolution==='bin50'?25:0;
     for(let dx=-range;dx<=range;dx++)for(let dy=-range;dy<=range;dy++){for(const i of si.get((gx+dx)+','+(gy+dy))||[]){let d=(p.x[i]+offset-x)**2+(p.y[i]+offset-y)**2;if(d<bestD){bestD=d;best={sample:this.s,index:i,x:p.x[i]+offset,y:p.y[i]+offset,type:'host'};}}}
-    if(!best){const fg=data.fungi[this.s]?.points,fi=data.fungalIndex[this.s];if(fg)for(let dx=-range;dx<=range;dx++)for(let dy=-range;dy<=range;dy++){let i=fi.get((gx+dx)*50+','+(gy+dy)*50);if(i===undefined||(!state.outsideTissue&&!fg.inTissue[i]))continue;let d=(fg.x[i]+25-x)**2+(fg.y[i]+25-y)**2;if(d<bestD){bestD=d;best={sample:this.s,index:i,x:fg.x[i]+25,y:fg.y[i]+25,type:'fungus'};}}}
+    if(!best&&!state.fungalHidden){const fg=data.fungi[this.s]?.points,fi=data.fungalIndex[this.s];if(fg)for(let dx=-range;dx<=range;dx++)for(let dy=-range;dy<=range;dy++){let i=fi.get((gx+dx)*50+','+(gy+dy)*50);if(i===undefined||!inRegion(fg,i)||!passSupport(fg,i))continue;let d=(fg.x[i]+25-x)**2+(fg.y[i]+25-y)**2;if(d<bestD){bestD=d;best={sample:this.s,index:i,x:fg.x[i]+25,y:fg.y[i]+25,type:'fungus'};}}}
     return best;
   }
   hover(e){let hit=this.find(e),tip=$('tip-'+this.s);if(!hit){tip.hidden=true;return;}tip.innerHTML=pointTooltip(hit);tip.style.left=Math.min(e.offsetX+12,this.width-225)+'px';tip.style.top=Math.max(3,e.offsetY-80)+'px';tip.hidden=false;}
@@ -245,9 +286,9 @@ class MapView{
 function fungalAt(s,x,y){return data.fungalIndex[s]?.get(Math.floor(x/50)*50+','+Math.floor(y/50)*50);}
 function pointTooltip(hit){
   const s=hit.sample,p=data.points[s+'_'+state.resolution],fg=data.fungi[s],i=hit.index;
-  if(hit.type==='fungus')return `<b>PH-1 真菌 RNA</b><br>芯片坐标 ${fmt(fg.points.x[i])}, ${fmt(fg.points.y[i])}<br>${fmt(fg.points.total[i])} 基因 MID · ${fmt(fg.points.nGenes[i])} 个基因<br>${fg.points.inTissue[i]?'组织表达区内':'组织表达区外'}`;
+  if(hit.type==='fungus')return `<b>PH-1 真菌 RNA</b><br>芯片坐标 ${fmt(fg.points.x[i])}, ${fmt(fg.points.y[i])}<br>${fmt(fg.points.total[i])} 基因 MID · ${fmt(fg.points.nGenes[i])} 个基因<br>非 rRNA：${fmt(fg.points.nonRrna[i])} MID<br>${fg.points.inTissue[i]?'组织表达区内':'组织表达区外'}`;
   const j=fungalAt(s,p.x[i],p.y[i]),v=data.values[s];
-  return `<b>${state.resolution==='cell'?'CellBin '+esc(p.id?.[i]??i):'Bin50 组织格'}</b><br>宿主总 MID：${fmt(p.total[i])}<br>${state.hostCluster?'宿主群：C'+String(hostValue(s,i)).padStart(2,'0'):`当前基因集：${fmt(v?.mid[i])} MID / ${fmt(v?.detected[i])} 个基因`}<br>同位置 Bin50 真菌：${fmt(j===undefined?0:fg.points.total[j])} 基因 MID`;
+  return `<b>${state.resolution==='cell'?'CellBin '+esc(p.id?.[i]??i):'Bin50 组织格'}</b><br>宿主总 MID：${fmt(p.total[i])}<br>${state.hostCluster?'宿主群：C'+String(hostValue(s,i)).padStart(2,'0'):`当前基因集：${fmt(v?.mid[i])} MID / ${fmt(v?.detected[i])} 个基因`}<br>同位置 Bin50 真菌：${fmt(j===undefined?0:fg.points.total[j])} 基因 MID · 非 rRNA ${fmt(j===undefined?0:fg.points.nonRrna[j])}${state.fungalMinMid && !passSupport(fg.points,j)?'（阈值以下）':''}`;
 }
 function renderAll(){
   $('maps').classList.toggle('single',state.sampleView!=='both');document.querySelectorAll('.map-card').forEach(el=>el.hidden=state.sampleView!=='both'&&el.dataset.sample!==state.sampleView);
@@ -258,7 +299,7 @@ function renderAll(){
     $('footer-'+s).innerHTML=loading?'正在读取当前功能的真实计数…':state.hostCluster?'<strong>宿主表达群 C01–C06</strong> · 探索性分群，尚非确定细胞类型':`检出位置 <strong>${fmt(positive)}</strong> / ${fmt(p.x.length)} · 基因集 <strong>${fmt(total)} MID</strong>`;
     views[s].render();
   }
-  renderLegends();renderFungalChips();
+  updateSupportSummary();renderLegends();renderFungalChips();
   $('interpretation').textContent=state.resolution==='cell'?'宿主为原始未扩展 CellBin；真菌以 25 µm Bin50 叠加，空间邻近不等于同一细胞。真菌 RNA 不等于菌体数量或 DON 浓度。':'宿主与真菌使用同一芯片坐标的 25 µm Bin50。共检出表示同一组织格，不能直接证明同一细胞内感染或致病因果。';
 }
 function renderLegends(){
@@ -272,6 +313,7 @@ function renderLegends(){
   state.fungalGenes.forEach((id,i)=>{const g=data.fungalCatalog.genes.find(g=>g.id===id);items.push(`<span class="legend-item"><i class="color-dot" style="${state.fungalStyle==='ring'?`border:1.5px solid ${fungusColors[i]};background:transparent`:`background:${fungusColors[i]}`}"></i>${esc(g?.symbol||g?.label||id)}</span>`);});
   if(state.fungalGenes.length)items.push(`<span>${state.fungalStyle==='ring'?'空心圈：检出，中心为宿主底色':'实心点：检出'} · 不透明度 ${state.fungalOpacity}%</span>`);
   if(state.fungalGenes.length>1)items.push(`<span>分色${state.fungalStyle==='ring'?'圆环':'圆'}：同格多基因共检出</span>`);
+  if(state.fungalMinMid)items.push(`<span>${thresholdText()}</span>`);
   $('fungalLegend').innerHTML=state.fungalHidden?'真菌图层已暂隐 · 所选基因和计数保留':items.join('');
 }
 function getExpressionGroups(){
@@ -312,7 +354,7 @@ function renderPointDetails(){
   let rows=[['样本',h.sample],['芯片坐标',`${fmt(h.x)}, ${fmt(h.y)} DNB`]];
   if(h.type==='host'){rows.push(['空间单元',state.resolution==='cell'?`CellBin ${p.id?.[i]??i}`:'25 µm Bin50'],['宿主总 MID',fmt(p.total[i])]);if(!state.hostCluster){rows.push(['当前基因集 MID',fmt(data.values[h.sample]?.mid[i])],['检出成员基因',fmt(data.values[h.sample]?.detected[i])]);}}
   rows.push(['同位置真菌 Bin50',j===undefined?'未检出':`${fmt(fg.points.total[j])} 基因 MID / ${fmt(fg.points.nGenes[j])} 个基因`]);
-  if(j!==undefined){rows.push(['空间聚集区',fg.points.focusGroup[j]>0?'F'+String(fg.points.focusGroup[j]).padStart(2,'0'):'未达聚集区阈值'],['真菌表达群',fg.points.expressionGroup?.[j]>0?'E'+String(fg.points.expressionGroup[j]).padStart(2,'0'):'未分群']);
+  if(j!==undefined){rows.push(['每格真菌非 rRNA MID',fmt(fg.points.nonRrna[j])],['显示阈值',state.fungalMinMid?(passSupport(fg.points,j)?'达到':'低于')+' '+thresholdText():'0（全部）']);rows.push(['空间聚集区',fg.points.focusGroup[j]>0?'F'+String(fg.points.focusGroup[j]).padStart(2,'0'):'未达聚集区阈值'],['真菌表达群',fg.points.expressionGroup?.[j]>0?'E'+String(fg.points.expressionGroup[j]).padStart(2,'0'):'未分群']);
     for(const id of state.fungalGenes){const a=fg.genes[id];let k=a?a.i.indexOf(j):-1;const g=data.fungalCatalog.genes.find(g=>g.id===id);rows.push([g?.symbol||id,`${k<0?0:a.v[k]} MID`]);}
   }
   $('pointDetails').innerHTML=`<div class="point-grid">${rows.map(([k,v])=>`<span>${esc(k)}</span><span>${esc(v)}</span>`).join('')}</div>`;
@@ -322,11 +364,14 @@ function methods(){
   $('methodsBody').innerHTML=`<h3>两种物种，各自可追溯的输入</h3><p>宿主使用公司 SAW 的原始小麦 TraesCS 表达矩阵（IWGSC 注释体系），不是本次 T2T 重建的宿主表达矩阵。真菌使用中国春 CS-IAAS v1.1 + PH-1 联合比对，唯一落到 PH-1、恢复芯片坐标并可分配到单一外显子基因的 reads，按原始位置、基因和 MID 去重。</p><table><tr><th>样本</th><th>组织 Bin50</th><th>宿主 CellBin</th><th>真菌全芯片基因 MID</th></tr>${samples.map(s=>`<tr><td>${s}</td><td>${fmt(m.samples[s].bin50.n)}</td><td>${fmt(m.samples[s].cell.n)}</td><td>${fmt(data.fungi[s].points.total.reduce((a,b)=>a+b,0))}</td></tr>`).join('')}</table><h3>空间尺度与颜色</h3><p>Bin50 边长 25 µm；原始芯片坐标每 DNB 为 0.5 µm。宿主原始 CellBin 仅纳入 MID ≥100 的单元，背景显示未纳入单元。所有点使用原始坐标，不做平滑或插值。基因集按唯一基因 ID 去重，表达占比 = 基因集 MID / 全部宿主 MID ×1,000；检出基因数为 MID &gt;0 的成员数。两片共享色标，默认在合并阳性值 P99 截顶显示，原始数值不截断，可切换真实最大值。</p><h3>GO、KEGG 与功能组合</h3><p>网站使用本项目现有注释，共 ${fmt(data.catalog.filter(f=>f.kind==='GO').length)} 个 GO、${fmt(data.catalog.filter(f=>f.kind==='KEGG').length)} 条 KEGG 与 ${fmt(data.catalog.filter(f=>f.kind==='module').length)} 个常用组合。可搜索 ${fmt(data.genes.ids.length)} 个宿主基因。目录中的功能不都属于免疫，也不代表已证实参与抗赤霉病。未检出不等于生物学上不存在，RNA 表达不直接代表通路活性。</p><h3>真菌的空间聚集区与表达群</h3><p>F 编号表示本片空间相连的高真菌 RNA 组织格，使用之前独立于宿主表达建立的阈值。该阈值来自原始 distinct spot MID，和逐基因 MID 求和口径不同。F 编号只在同一切片内有效，不代表菌种、菌株或细胞类型。</p><div id="fungalMethods"></div><p>真菌单基因按实测基因 MID 显示，可同时叠加 3 个；白色描边表示组织表达区外。TRI 基因 RNA 仅是相关转录证据，本站没有 DON 毒素浓度、分泌蛋白或因果作用的直接测量。</p><h3>数据来源与复现</h3><p>宿主：host_atlas_20261207/input；功能注释：项目现有 Ensembl GO、KEGG 参考；真菌：spatial_review_20261207/results；TRI 核实：tri_review_20261207。所有数据由独立导出脚本生成，检查输入校验和、矩阵行总量与导出计数。样本的处理条件与生物学重复关系尚待实验记录确认。</p><p><a href="data/host_manifest.json" target="_blank">宿主数据清单</a> · <a href="data/fungus_catalog.json" target="_blank">真菌数据与分群说明</a></p>`;
   let ex=getExpressionGroups();$('fungalMethods').innerHTML=ex.length?`<p>真菌表达分群为探索性分组，仅对足够计数的组织内 Bin50 计算。${esc(data.fungalCatalog.expressionMethod||data.fungalCatalog.meta?.expressionMethod||'分群阈值、特征和稳定性详见真菌数据清单。')} 低计数位置保留为未分群，不能当作单个真菌细胞。</p>`:'<p>真菌表达分群未通过深度混杂检查：对组织内 ≥20 MID 且 ≥10 个基因的 625 个 Bin50，试验 K=2–6 的分群。K=2 的两群 MID 中位数为 40 和 271，PC1 与 log MID 的相关系数为 0.938，主要反映计数深度。因此不把它们显示为生物学状态。<a href="data/fungus_expression_review.json" target="_blank">查看审查记录</a>。空间聚集区和各单基因仍可独立查看。</p>';
   $('fungalMethods').insertAdjacentHTML('beforeend','<p>真菌单基因默认以小型空心圈和 45% 不透明度叠加，圈内保留宿主颜色；分色圆环表示同格多个所选基因检出。空心圈大小不编码表达量或菌体大小，可点击查看实测 MID。实心点模式保留计数相关大小。图层可暂隐，或调整不透明度；所有显示操作均不更改原始计数。组织表达区外的空心圈使用虚线，实心点使用白色描边。</p>');
+  $('fungalMethods').insertAdjacentHTML('beforeend','<p>信号阈值按每个 25 µm Bin50 的真菌非 rRNA 总 MID 筛选。逐格从 PH-1 全基因计数扣除参考注释中的 88 个 rRNA 基因。滑条范围为 0–20 MID，0 显示全部检出格，两个样本使用同一门槛。总 RNA 与所选单基因仍显示各自实测值。F 轮廓始终保留既有边界。表格导出保留实测值，并标出每格是否达到阈值。门槛用于比较计数支持程度，未校准单格假阳性率。</p>');
   $('methodsDialog').showModal();
 }
 function exportImage(){
   if(loading)return;
   const active=samples.filter(s=>state.sampleView==='both'||state.sampleView===s),w=active.length===2?1800:1100,h=1300,c=document.createElement('canvas');c.width=w;c.height=h;let ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,w,h);ctx.fillStyle='#163f47';ctx.font='bold 34px "Microsoft YaHei",sans-serif';ctx.fillText(state.hostCluster?'小麦原始 CellBin 表达分群':featureLabel(state.feature),50,60);ctx.font='17px "Microsoft YaHei",sans-serif';ctx.fillStyle='#66808a';ctx.fillText(`${state.hostCluster?'C01–C06 · 探索性表达群':state.feature.id} · ${state.resolution==='cell'?'原始 CellBin':'Bin50 = 25 µm'} · 两片共享色标`,50,96);
+  ctx.font='15px "Microsoft YaHei",sans-serif';
+  ctx.fillText(`真菌点筛选 · ${thresholdText()} · ${state.outsideTissue?'全芯片':'组织表达区内'} · F 为原始轮廓`,50,118);
   const panelW=(w-80)/active.length;
   active.forEach((s,i)=>{const view=views[s],x=40+i*panelW;ctx.fillStyle='#244b55';ctx.font='bold 25px "Segoe UI",sans-serif';ctx.fillText(s,x+16,140);let image=view.canvas,ratio=Math.min((panelW-20)/image.width,1000/image.height);ctx.drawImage(image,x+(panelW-image.width*ratio)/2,160,image.width*ratio,image.height*ratio);});
   ctx.font='16px "Microsoft YaHei",sans-serif';ctx.fillStyle='#4e6f78';let label=state.hostCluster?'宿主群 C01–C06':`${{rate:'基因集 MID / 1,000 宿主 MID',detected:'检出基因数',mid:'MID 计数'}[state.metric]} · 共享色标 0–${fmt(hostCap)}${state.scaleMode==='max'?'':'（以上截顶显示）'}`;ctx.fillText(label,50,h-115);
@@ -339,13 +384,13 @@ function exportImage(){
 }
 function exportData(){
   if(loading)return;
-  let rows=[['sample','unit','chip_x','chip_y','host_total_MID','host_cluster','host_feature_MID','host_detected_genes','host_per1000','fungal_gene_MID_same_bin50','fungal_focus_group','fungal_expression_group',...state.fungalGenes.map(id=>id+'_MID_same_bin50')].join('\t')];
-  for(const s of samples){if(state.sampleView!=='both'&&state.sampleView!==s)continue;const p=data.points[s+'_'+state.resolution],v=data.values[s],fg=data.fungi[s],geneMaps=state.fungalGenes.map(id=>{let g=fg.genes[id];return g?new Map(g.i.map((i,j)=>[i,g.v[j]])):new Map();});for(let i=0;i<p.x.length;i++){const j=fungalAt(s,p.x[i],p.y[i]);rows.push([s,state.resolution==='cell'?p.id?.[i]??i:'bin50',p.x[i],p.y[i],p.total[i],p.cluster?.[i]??'',v?.mid[i]??'',v?.detected[i]??'',v?1000*v.mid[i]/p.total[i]:'',j===undefined?0:fg.points.total[j],j===undefined?0:fg.points.focusGroup[j],j===undefined?0:fg.points.expressionGroup?.[j]??0,...geneMaps.map(g=>g.get(j)||0)].join('\t'));}}
+  let rows=[['sample','unit','chip_x','chip_y','host_total_MID','host_cluster','host_feature_MID','host_detected_genes','host_per1000','fungal_gene_MID_same_bin50','fungal_focus_group','fungal_expression_group','fungal_non_rrna_MID_same_bin50','min_non_rrna_MID','fungal_detected_bin_passes_threshold',...state.fungalGenes.map(id=>id+'_MID_same_bin50')].join('\t')];
+  for(const s of samples){if(state.sampleView!=='both'&&state.sampleView!==s)continue;const p=data.points[s+'_'+state.resolution],v=data.values[s],fg=data.fungi[s],geneMaps=state.fungalGenes.map(id=>{let g=fg.genes[id];return g?new Map(g.i.map((i,j)=>[i,g.v[j]])):new Map();});for(let i=0;i<p.x.length;i++){const j=fungalAt(s,p.x[i],p.y[i]);rows.push([s,state.resolution==='cell'?p.id?.[i]??i:'bin50',p.x[i],p.y[i],p.total[i],p.cluster?.[i]??'',v?.mid[i]??'',v?.detected[i]??'',v?1000*v.mid[i]/p.total[i]:'',j===undefined?0:fg.points.total[j],j===undefined?0:fg.points.focusGroup[j],j===undefined?0:fg.points.expressionGroup?.[j]??0,j===undefined?0:fg.points.nonRrna[j],state.fungalMinMid,Number(passSupport(fg.points,j)),...geneMaps.map(g=>g.get(j)||0)].join('\t'));}}
   download(new Blob(['\uFEFF'+rows.join('\n')],{type:'text/tab-separated-values;charset=utf-8'}),`穗境_${state.hostCluster?'host_clusters':state.feature.id.replaceAll(':','_')}_${state.resolution}_host_units.tsv`);toast('已导出宿主单元范围内的数值及所选真菌基因；全芯片真菌可在基因选择框导出。');
 }
 function exportFungus(){
-  let rows=[['sample','bin_x','bin_y','in_host_expression_tissue','fungal_gene_MID','detected_genes','focus_group',...state.fungalGenes.map(id=>id+'_MID')].join('\t')];
-  for(const s of samples){if(state.sampleView!=='both'&&state.sampleView!==s)continue;let fg=data.fungi[s],p=fg.points,gm=state.fungalGenes.map(id=>{let g=fg.genes[id];return g?new Map(g.i.map((i,j)=>[i,g.v[j]])):new Map();});for(let i=0;i<p.x.length;i++)rows.push([s,p.x[i],p.y[i],p.inTissue[i],p.total[i],p.nGenes[i],p.focusGroup[i],...gm.map(g=>g.get(i)||0)].join('\t'));}
+  let rows=[['sample','bin_x','bin_y','in_host_expression_tissue','fungal_gene_MID','detected_genes','focus_group','fungal_non_rrna_MID','min_non_rrna_MID','fungal_detected_bin_passes_threshold',...state.fungalGenes.map(id=>id+'_MID')].join('\t')];
+  for(const s of samples){if(state.sampleView!=='both'&&state.sampleView!==s)continue;let fg=data.fungi[s],p=fg.points,gm=state.fungalGenes.map(id=>{let g=fg.genes[id];return g?new Map(g.i.map((i,j)=>[i,g.v[j]])):new Map();});for(let i=0;i<p.x.length;i++)rows.push([s,p.x[i],p.y[i],p.inTissue[i],p.total[i],p.nGenes[i],p.focusGroup[i],p.nonRrna[i],state.fungalMinMid,Number(passSupport(p,i)),...gm.map(g=>g.get(i)||0)].join('\t'));}
   download(new Blob(['\uFEFF'+rows.join('\n')],{type:'text/tab-separated-values;charset=utf-8'}),'穗境_PH1_all_chip.tsv');toast('已导出全芯片真菌计数，包含组织表达区外位置。');
 }
 function wire(){
@@ -360,6 +405,23 @@ function wire(){
     renderAll();saveState();
   });
   for(const id of ['fungalStyle','fungalHidden'])$(id).addEventListener('change',()=>{inputState();renderAll();saveState();});
+  let supportFrame;
+  const redrawSupport = () => {
+    cancelAnimationFrame(supportFrame);
+    inputState();
+    if (state.selected?.type === 'fungus' && !passSupport(data.fungi[state.selected.sample].points, state.selected.index)) state.selected = null;
+    for (const s of samples) $('tip-'+s).hidden = true;
+    renderPointDetails();
+    renderAll();
+  };
+  $('fungalMinMid').addEventListener('input', () => {
+    cancelAnimationFrame(supportFrame);
+    supportFrame = requestAnimationFrame(redrawSupport);
+  });
+  $('fungalMinMid').addEventListener('change', () => {
+    redrawSupport();
+    saveState();
+  });
   $('fungalOpacity').addEventListener('input',()=>{inputState();renderAll();saveState();});
   $('clusterBtn').onclick=()=>{state.hostCluster=true;state.resolution='cell';$('resolution').value='cell';$('metric').disabled=true;state.selected=null;renderLibrary();updateHost();};
   $('fungalGeneBtn').onclick=()=>{const p=$('fungalPicker');p.hidden=!p.hidden;if(!p.hidden){renderFungalList();$('fungalSearch').focus();}};
@@ -383,7 +445,8 @@ async function init(){
     data.manifest=await readGzip('data/host_manifest.json');
     [data.genes,data.catalog,data.fungalCatalog]=await Promise.all([readGzip('data/'+data.manifest.genes),readGzip('data/'+data.manifest.catalog),readGzip('data/fungus_catalog.json')]);
     data.catalogMap=new Map(data.catalog.map(f=>[f.id,f]));
-    await Promise.all(samples.map(async s=>{let entry=data.fungalCatalog.samples[s];let fg=await readGzip('data/'+entry.file);data.fungi[s]=fg;let ix=new Map();for(let i=0;i<fg.points.x.length;i++)ix.set(fg.points.x[i]+','+fg.points.y[i],i);data.fungalIndex[s]=ix;}));
+    const rrnaIds = (await readGzip('data/ph1_rrna_genes.json')).genes;
+    await Promise.all(samples.map(async s=>{let entry=data.fungalCatalog.samples[s];let fg=await readGzip('data/'+entry.file);addNonRrnaCounts(fg,rrnaIds);data.fungi[s]=fg;let ix=new Map();for(let i=0;i<fg.points.x.length;i++)ix.set(fg.points.x[i]+','+fg.points.y[i],i);data.fungalIndex[s]=ix;}));
     let vals=[];for(const s of samples)vals=vals.concat(data.fungi[s].points.total);legendMetrics.fungalCap=quantile(vals,.99);
     restoreState();for(const s of samples)views[s]=new MapView(s);wire();renderLibrary();renderFungalChips();await updateHost();
   }catch(e){console.error(e);status(e.message,false,true);$('featureTitle').textContent='数据未能完整载入';$('featureSubtitle').textContent='请刷新重试；图谱只显示真实数据，不使用示例数据代替。';}

@@ -8,3 +8,6 @@
 .presentation-clean .header-actions{margin-left:auto}
 .presentation-clean .tabs{padding-top:12px}
 @media(max-width:800px){.presentation-clean .tabs{position:static;width:auto;padding-top:10px}}
+.support-control input[type=range]{width:clamp(90px,12vw,160px)}
+.support-control output{min-width:7em}
+.support-summary{width:100%;font-size:.78rem;color:#526d75;line-height:1.5}
